@@ -25,7 +25,7 @@ DB_URL = os.getenv(
     "postgresql://admin:segreta@localhost:5432/greenzone",
 )
 if DB_URL.startswith("postgresql://"):
-    DB_URL = DB_URL.replace("postgresql://", "postgresql+psycopg2://", 1)
+    DB_URL = DB_URL.replace("postgresql://", "postgresql+psycopg://", 1)
 engine = create_engine(DB_URL, pool_pre_ping=True)
 
 TARGET_TABLE = os.getenv("TARGET_TABLE", "lotti_valutati")
