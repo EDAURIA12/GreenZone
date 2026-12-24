@@ -11,7 +11,7 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 
 RUN useradd --create-home --shell /bin/bash appuser
 
-COPY main.py data_validation.py config_modello.json ./
+COPY config_loader.py main.py data_validation.py config_modello.json ./
 COPY models/ ./models/
 
 RUN mkdir -p /app/maps && chown -R appuser:appuser /app
