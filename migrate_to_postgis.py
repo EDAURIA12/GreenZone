@@ -19,6 +19,8 @@ DB_URL = os.getenv(
     "DB_URL",
     f"postgresql://{DB_USER}:{DB_PASS}@{DB_HOST}:{DB_PORT}/{DB_NAME}",
 )
+if DB_URL.startswith("postgresql://"):
+    DB_URL = DB_URL.replace("postgresql://", "postgresql+psycopg2://", 1)
 
 
 def seleziona_dataset():
