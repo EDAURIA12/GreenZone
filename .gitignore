@@ -3,8 +3,8 @@
 venv/
 env/
 __pycache__/
-
-
+*.pyc
+*.pyo
 
 # File di progetto QGIS (pesanti e non utili per il codice Python)
 *.qgz
@@ -22,9 +22,14 @@ Thumbs.db
 test.py
 scarica_urban_atlas.py
 .env
+.env.*
+!.env.example
 
 # Layer GIS grezzi e intermedi (traccia solo data/raw/dataset_comune_target.geojson)
 data/interim/
+data/raw/*.geojson
+!data/raw/dataset_comune_target.geojson
+data/raw/*/
 salerno_2021/
 *.gpkg
 *.tif
@@ -36,6 +41,7 @@ salerno_2021/
 *.prj
 *.cpg
 *.zip
+*.aux.xml
 
 # MLflow (database locale e artefatti)
 mlflow.db
@@ -43,12 +49,12 @@ mlflow.db-*
 mlruns/
 mlartifacts/
 
-# Output e cache locali
+# Output, log e cache locali
 maps/
 .pytest_cache/
 .ruff_cache/
-
-# Sottocartelle GIS e metadati GDAL/QGIS locali
-data/raw/*/
-*.aux.xml
+.mypy_cache/
+.coverage
+htmlcov/
+*.log
 get-docker.sh

@@ -12,13 +12,22 @@ import joblib
 import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 logger = logging.getLogger(__name__)
 os.makedirs("maps", exist_ok=True)
+
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _valida_identificatore_sql(nome: str, var_name: str) -> str:
+    if not _IDENT_RE.fullmatch(nome):
+        raise ValueError(f"Identificatore SQL non valido per {var_name}: {nome!r}")
+    return nome
+
 
 DB_URL = os.getenv(
     "DB_URL",
@@ -28,8 +37,12 @@ if DB_URL.startswith("postgresql://"):
     DB_URL = DB_URL.replace("postgresql://", "postgresql+psycopg://", 1)
 engine = create_engine(DB_URL, pool_pre_ping=True)
 
-TARGET_TABLE = os.getenv("TARGET_TABLE", "lotti_valutati")
-LOG_TABLE = os.getenv("LOG_TABLE", "prediction_logs")
+TARGET_TABLE = _valida_identificatore_sql(
+    os.getenv("TARGET_TABLE", "lotti_valutati"), "TARGET_TABLE"
+)
+LOG_TABLE = _valida_identificatore_sql(
+    os.getenv("LOG_TABLE", "prediction_logs"), "LOG_TABLE"
+)
 CONFIG_FILE = "config_modello.json"
 MODEL_PATH = os.path.join("models", "kmeans_model.pkl")
 SCALER_PATH = os.path.join("models", "scaler.pkl")
@@ -49,26 +62,25 @@ _model_cache = {"mtime": None, "kmeans": None, "scaler": None}
 
 def init_prediction_logs() -> bool:
     """Crea la tabella prediction_logs in PostGIS (senza PII ne indirizzi IP)."""
-    ddl = text(
-        f"""
-        CREATE TABLE IF NOT EXISTS {LOG_TABLE} (
-            id BIGSERIAL PRIMARY KEY,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            endpoint TEXT NOT NULL,
-            id_lotto INTEGER,
-            area_mq DOUBLE PRECISION NOT NULL,
-            compattezza DOUBLE PRECISION NOT NULL,
-            peso_area DOUBLE PRECISION NOT NULL,
-            peso_compattezza DOUBLE PRECISION NOT NULL,
-            suitability_score DOUBLE PRECISION NOT NULL,
-            cluster_id INTEGER,
-            cluster_label TEXT,
-            distanza_centroide DOUBLE PRECISION,
-            is_ood BOOLEAN NOT NULL DEFAULT FALSE,
-            model_version TEXT
-        );
-        """
+    ddl_sql = (
+        f"CREATE TABLE IF NOT EXISTS {LOG_TABLE} ("  # nosec B608
+        " id BIGSERIAL PRIMARY KEY,"
+        " created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),"
+        " endpoint TEXT NOT NULL,"
+        " id_lotto INTEGER,"
+        " area_mq DOUBLE PRECISION NOT NULL,"
+        " compattezza DOUBLE PRECISION NOT NULL,"
+        " peso_area DOUBLE PRECISION NOT NULL,"
+        " peso_compattezza DOUBLE PRECISION NOT NULL,"
+        " suitability_score DOUBLE PRECISION NOT NULL,"
+        " cluster_id INTEGER,"
+        " cluster_label TEXT,"
+        " distanza_centroide DOUBLE PRECISION,"
+        " is_ood BOOLEAN NOT NULL DEFAULT FALSE,"
+        " model_version TEXT"
+        ");"
     )
+    ddl = text(ddl_sql)
     try:
         with engine.begin() as conn:
             conn.execute(ddl)
@@ -93,19 +105,18 @@ def registra_predizione(
     id_lotto=None,
 ) -> None:
     """Log best-effort delle inferenze per monitoring/drift (non blocca l'API)."""
-    insert_sql = text(
-        f"""
-        INSERT INTO {LOG_TABLE} (
-            endpoint, id_lotto, area_mq, compattezza, peso_area, peso_compattezza,
-            suitability_score, cluster_id, cluster_label, distanza_centroide,
-            is_ood, model_version
-        ) VALUES (
-            :endpoint, :id_lotto, :area_mq, :compattezza, :peso_area, :peso_compattezza,
-            :score, :cluster_id, :cluster_label, :distanza_centroide,
-            :is_ood, :model_version
-        );
-        """
+    insert_str = (
+        f"INSERT INTO {LOG_TABLE} ("  # nosec B608
+        " endpoint, id_lotto, area_mq, compattezza, peso_area, peso_compattezza,"
+        " suitability_score, cluster_id, cluster_label, distanza_centroide,"
+        " is_ood, model_version"
+        ") VALUES ("
+        " :endpoint, :id_lotto, :area_mq, :compattezza, :peso_area, :peso_compattezza,"
+        " :score, :cluster_id, :cluster_label, :distanza_centroide,"
+        " :is_ood, :model_version"
+        ");"
     )
+    insert_sql = text(insert_str)
     try:
         with engine.begin() as conn:
             conn.execute(
@@ -195,7 +206,7 @@ def valuta_ood(area_mq: float, compattezza: float, cfg: dict) -> tuple[bool, lis
         motivi.append("area_sotto_minimo_training")
     if area_mq > cfg["AREA_MAX_ASSOLUTA"]:
         motivi.append("area_oltre_massimo_training")
-    if compattezza < cfg["SOGLIA_COMPATTEZZA"]:
+    if compattezza <= cfg["SOGLIA_COMPATTEZZA"]:
         motivi.append("compattezza_sotto_soglia_sliver")
     return len(motivi) > 0, motivi
 
@@ -255,43 +266,52 @@ def health_check():
             db_ok = True
     except SQLAlchemyError as e:
         logger.warning("Database non raggiungibile durante /health: %s", e)
-        db_ok = False
-    return {
-        "status": "ok" if db_ok else "degraded",
+
+    model_ok = kmeans is not None
+    healthy = db_ok and model_ok
+    payload = {
+        "status": "ok" if healthy else "degraded",
         "database_connected": db_ok,
-        "model_loaded": kmeans is not None,
+        "model_loaded": model_ok,
         "model_version": cfg["MODEL_VERSION"],
     }
+    return JSONResponse(status_code=200 if healthy else 503, content=payload)
 
 
 @app.get("/qualita_dati")
 def qualita_dati():
     """Interroga PostGIS con funzioni SQL spaziali per controllo qualita e metadati."""
-    query = text(
-        f"""
-        SELECT
-            COUNT(*) AS n_lotti,
-            SUM(CASE WHEN ST_IsValid(geometry) THEN 0 ELSE 1 END) AS geometrie_invalide,
-            MIN(ST_SRID(geometry)) AS srid_min,
-            MAX(ST_SRID(geometry)) AS srid_max,
-            ROUND(MIN(ST_Area(geometry))::numeric, 2)::float8 AS area_min_mq,
-            ROUND(MAX(ST_Area(geometry))::numeric, 2)::float8 AS area_max_mq,
-            ST_Extent(geometry)::text AS bbox_extent
-        FROM {TARGET_TABLE};
-        """
+    query_str = (
+        f"SELECT COUNT(*) AS n_lotti, "  # nosec B608
+        "SUM(CASE WHEN ST_IsValid(geometry) THEN 0 ELSE 1 END) AS geometrie_invalide, "
+        "MIN(ST_SRID(geometry)) AS srid_min, "
+        "MAX(ST_SRID(geometry)) AS srid_max, "
+        "ROUND(MIN(ST_Area(geometry))::numeric, 2)::float8 AS area_min_mq, "
+        "ROUND(MAX(ST_Area(geometry))::numeric, 2)::float8 AS area_max_mq, "
+        "ST_Extent(geometry)::text AS bbox_extent "
+        f"FROM {TARGET_TABLE};"
     )
+    query = text(query_str)
     try:
         with engine.connect() as conn:
             row = conn.execute(query).mappings().first()
         return dict(row) if row else {}
     except SQLAlchemyError as e:
+        logger.exception("Errore PostGIS durante /qualita_dati")
         raise HTTPException(
-            status_code=503, detail=f"Errore PostGIS: {e!s}"
+            status_code=503,
+            detail="Servizio PostGIS temporaneamente non disponibile.",
         ) from e
 
 
 @app.post("/valuta_lotto_simulazione")
 def valuta_lotto_simulazione(lotto: LottoInput):
+    if lotto.peso_area + lotto.peso_compattezza <= 0:
+        raise HTTPException(
+            status_code=422,
+            detail="Almeno uno tra peso_area e peso_compattezza deve essere > 0.",
+        )
+
     cfg = carica_config()
     area_norm = normalizza_area(lotto.area_mq, cfg["AREA_MIN"], cfg["AREA_MAX"])
     score, contr_area, contr_comp = calcola_score_e_breakdown(
@@ -339,12 +359,13 @@ def valuta_lotto_simulazione(lotto: LottoInput):
 
 @app.get("/genera_mappa_top10")
 def genera_mappa_top10(comune: str = "Target"):
+    """Genera la mappa Top 10 sul dataset attivo in PostGIS (comune etichetta titolo/file)."""
     try:
         cfg = carica_config()
         query = (
-            f"SELECT id_lotto, geometry, "
-            f"ST_Area(geometry) AS area_mq, "
-            f"ST_Perimeter(geometry) AS perimetro_m "
+            f"SELECT id_lotto, geometry, "  # nosec B608
+            "ST_Area(geometry) AS area_mq, "
+            "ST_Perimeter(geometry) AS perimetro_m "
             f"FROM {TARGET_TABLE}"
         )
         with engine.connect() as conn:
@@ -380,9 +401,7 @@ def genera_mappa_top10(comune: str = "Target"):
         cluster_preds = gdf.apply(
             lambda row: predici_cluster(row["area_mq"], row["compattezza"], cfg), axis=1
         )
-        gdf["cluster_label"] = [
-            c["cluster_label"] or "N/D" for c in cluster_preds
-        ]
+        gdf["cluster_label"] = [c["cluster_label"] or "N/D" for c in cluster_preds]
         gdf["compattezza"] = gdf["compattezza"].round(3)
         gdf["area_mq"] = gdf["area_mq"].round(2)
 
@@ -406,7 +425,10 @@ def genera_mappa_top10(comune: str = "Target"):
                 scartati_gdf = scartati_gdf.to_crs(epsg=4326)
 
         mappa = folium.Map(
-            location=[centro_y, centro_x], zoom_start=13, tiles="OpenTopoMap"
+            location=[centro_y, centro_x],
+            zoom_start=13,
+            tiles="OpenTopoMap",
+            control_scale=True,
         )
 
         comune_label = html.escape(comune.strip().capitalize())
@@ -502,7 +524,12 @@ def genera_mappa_top10(comune: str = "Target"):
     except HTTPException:
         raise
     except (SQLAlchemyError, ValueError, KeyError, RuntimeError, OSError) as e:
-        raise HTTPException(status_code=500, detail=f"Errore: {e!s}") from e
+        logger.exception("Errore durante la generazione della mappa Top 10")
+        raise HTTPException(
+            status_code=500,
+            detail="Errore interno nella generazione della mappa.",
+        ) from e
+
 
 @app.get("/download_mappa")
 def download_mappa(comune: str = "target"):
@@ -520,15 +547,23 @@ def download_mappa(comune: str = "target"):
 @app.get("/valuta_lotto/{id_lotto}")
 def valuta_lotto_db(id_lotto: int):
     cfg = carica_config()
-    query = text(
-        f"SELECT id_lotto, "
-        f"ST_Area(geometry) AS area_mq, "
-        f"ST_Perimeter(geometry) AS perimetro_m "
+    query_str = (
+        f"SELECT id_lotto, "  # nosec B608
+        "ST_Area(geometry) AS area_mq, "
+        "ST_Perimeter(geometry) AS perimetro_m "
         f"FROM {TARGET_TABLE} "
-        f"WHERE id_lotto = :id_lotto"
+        "WHERE id_lotto = :id_lotto"
     )
-    with engine.connect() as conn:
-        df = pd.read_sql(query, con=conn, params={"id_lotto": id_lotto})
+    query = text(query_str)
+    try:
+        with engine.connect() as conn:
+            df = pd.read_sql(query, con=conn, params={"id_lotto": id_lotto})
+    except SQLAlchemyError as e:
+        logger.exception("Errore PostGIS durante /valuta_lotto/%s", id_lotto)
+        raise HTTPException(
+            status_code=503,
+            detail="Servizio PostGIS temporaneamente non disponibile.",
+        ) from e
 
     if df.empty:
         raise HTTPException(status_code=404, detail="Lotto non trovato in PostGIS.")
@@ -537,7 +572,7 @@ def valuta_lotto_db(id_lotto: int):
     area = float(lotto["area_mq"])
     perimetro = float(lotto["perimetro_m"])
     compattezza = (
-        min((4.0 * math.pi * area) / (perimetro ** 2), 1.0) if perimetro > 0 else 0.0
+        min((4.0 * math.pi * area) / (perimetro**2), 1.0) if perimetro > 0 else 0.0
     )
     area_norm = normalizza_area(area, cfg["AREA_MIN"], cfg["AREA_MAX"])
     score, contr_area, contr_comp = calcola_score_e_breakdown(

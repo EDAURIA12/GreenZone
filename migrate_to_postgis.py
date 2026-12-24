@@ -1,11 +1,25 @@
 import glob
 import os
+import re
 
 import geopandas as gpd
 from sqlalchemy import create_engine, text
 
+from data_validation import valida_geodataframe
+
 TARGET_CRS_EPSG = 3035
-TARGET_TABLE = "lotti_valutati"
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _valida_identificatore_sql(nome: str, var_name: str) -> str:
+    if not _IDENT_RE.fullmatch(nome):
+        raise ValueError(f"Identificatore SQL non valido per {var_name}: {nome!r}")
+    return nome
+
+
+TARGET_TABLE = _valida_identificatore_sql(
+    os.getenv("TARGET_TABLE", "lotti_valutati"), "TARGET_TABLE"
+)
 DEFAULT_DATASET_PATH = os.path.join("data", "raw", "dataset_comune_target.geojson")
 
 # Configurazione DB (usa variabili d'ambiente se presenti, altrimenti default docker-compose)
@@ -20,7 +34,7 @@ DB_URL = os.getenv(
     f"postgresql://{DB_USER}:{DB_PASS}@{DB_HOST}:{DB_PORT}/{DB_NAME}",
 )
 if DB_URL.startswith("postgresql://"):
-    DB_URL = DB_URL.replace("postgresql://", "postgresql+psycopg2://", 1)
+    DB_URL = DB_URL.replace("postgresql://", "postgresql+psycopg://", 1)
 
 
 def seleziona_dataset():
@@ -78,6 +92,12 @@ def main():
     gdf = gpd.read_file(file_target)
     gdf = normalizza_crs(gdf, TARGET_CRS_EPSG)
 
+    # Data Validation Gate pre-migrazione (Pandera + topologia)
+    gdf, report = valida_geodataframe(
+        gdf, target_epsg=TARGET_CRS_EPSG, soglia_area_min=0.0
+    )
+    print(f"Validazione Pandera superata pre-migrazione: {report}")
+
     # Rimuove eventuali colonne conflittuali o interamente nulle (es. 'comment' di Urban Atlas)
     if "id_lotto" in gdf.columns:
         gdf = gdf.drop(columns=["id_lotto"])
@@ -101,11 +121,15 @@ def main():
         index_label="id_lotto",
     )
 
-    # Chiave primaria esplicita per interrogazione e caricamento pulito in QGIS
+    # Chiave primaria esplicita e indice spaziale GiST per interrogazione e QGIS
+    pk_sql = f"ALTER TABLE {TARGET_TABLE} ADD PRIMARY KEY (id_lotto);"  # nosec B608
+    idx_sql = (
+        f"CREATE INDEX IF NOT EXISTS idx_{TARGET_TABLE}_geom "  # nosec B608
+        f"ON {TARGET_TABLE} USING GIST (geometry);"
+    )
     with engine.begin() as conn:
-        conn.execute(
-            text(f"ALTER TABLE {TARGET_TABLE} ADD PRIMARY KEY (id_lotto);")
-        )
+        conn.execute(text(pk_sql))
+        conn.execute(text(idx_sql))
 
     print(
         f"Trasferimento completato: tabella '{TARGET_TABLE}' pronta "

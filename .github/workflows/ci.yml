@@ -37,7 +37,7 @@ jobs:
         run: ruff check data_validation.py train.py main.py migrate_to_postgis.py tests --ignore E402
 
       - name: Static security scan (Bandit)
-        run: bandit -r data_validation.py train.py main.py migrate_to_postgis.py -ll --skip B608
+        run: bandit -r data_validation.py train.py main.py migrate_to_postgis.py -ll
 
       - name: Unit, behavioral and API tests (pytest)
         run: pytest -v
@@ -53,6 +53,21 @@ jobs:
             config_modello.json
             scatter_plot_esda.png
             models/
+            mlflow.db
 
-      - name: Docker image build smoke test
-        run: docker build -t greenzone-api:ci .
+      - name: Docker image build and runtime smoke test
+        run: |
+          docker build -t greenzone-api:ci .
+          WHO=$(docker run --rm --entrypoint whoami greenzone-api:ci)
+          test "$WHO" = "appuser"
+          docker run -d --name gz-smoke -p 8000:8000 greenzone-api:ci
+          trap 'docker logs gz-smoke || true; docker rm -f gz-smoke || true' EXIT
+          for i in $(seq 1 20); do
+            CODE=$(curl -s -o /tmp/health.json -w "%{http_code}" http://127.0.0.1:8000/health || true)
+            if [ "$CODE" = "503" ] || [ "$CODE" = "200" ]; then break; fi
+            sleep 1
+          done
+          test -s /tmp/health.json
+          cat /tmp/health.json
+          python -c "import json; d=json.load(open('/tmp/health.json')); assert d['model_loaded'] is True; assert d['database_connected'] is False"
+          test "$CODE" = "503"
