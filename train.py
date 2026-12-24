@@ -11,17 +11,32 @@ from sklearn.cluster import KMeans
 from sklearn.metrics import davies_bouldin_score, silhouette_score
 from sklearn.preprocessing import StandardScaler
 
+from config_loader import load_config
 from data_validation import calcola_sha256_file, valida_geodataframe
 
-TARGET_CRS_EPSG = 3035
-DEFAULT_DATASET_PATH = os.path.join("data", "raw", "dataset_comune_target.geojson")
-SOGLIA_COMPATTEZZA = float(os.getenv("SOGLIA_COMPATTEZZA", "0.05"))
-PERCENTILE_AREA_MAX = float(os.getenv("PERCENTILE_AREA_MAX", "0.95"))
-N_CLUSTERS = int(os.getenv("N_CLUSTERS", "3"))
-MIN_SILHOUETTE = float(os.getenv("MIN_SILHOUETTE", "0.25"))
-MIN_CLUSTER_SIZE = int(os.getenv("MIN_CLUSTER_SIZE", "3"))
-MLFLOW_TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
-MLFLOW_EXPERIMENT = os.getenv("MLFLOW_EXPERIMENT", "greenzone-spatial-clustering")
+CFG = load_config()
+TARGET_CRS_EPSG = int(CFG["crs"]["target_epsg"])
+DEFAULT_DATASET_PATH = CFG["paths"]["default_dataset"]
+
+PESO_AREA = float(CFG["mcda"]["peso_area"])
+PESO_COMPATTEZZA = float(CFG["mcda"]["peso_compattezza"])
+
+AREA_MIN_CFG = float(CFG["soglie"]["area_min"])
+AREA_MAX_CFG = float(CFG["soglie"]["area_max"])
+SOGLIA_COMPATTEZZA = float(CFG["soglie"]["soglia_compattezza"])
+
+MIN_SILHOUETTE = float(os.getenv("MIN_SILHOUETTE", CFG["training"]["min_silhouette"]))
+N_CLUSTERS = int(CFG["training"]["n_clusters"])
+MIN_CLUSTER_SIZE = int(CFG["training"]["min_cluster_size"])
+PERCENTILE_AREA_MAX = float(CFG["training"]["percentile_area_max"])
+RANDOM_STATE = int(CFG["training"]["random_state"])
+
+MLFLOW_TRACKING_URI = os.getenv(
+    "MLFLOW_TRACKING_URI", CFG["mlflow"]["tracking_uri"]
+)
+MLFLOW_EXPERIMENT = os.getenv(
+    "MLFLOW_EXPERIMENT", CFG["mlflow"]["experiment_name"]
+)
 
 
 def seleziona_dataset() -> str:
@@ -60,19 +75,25 @@ def armonizza_crs(gdf: gpd.GeoDataFrame, target_epsg: int = TARGET_CRS_EPSG):
 
 def assegna_etichette_semantiche(
     labels: np.ndarray,
-    area_series,
-    comp_series,
+    area_series: np.ndarray,
+    comp_series: np.ndarray,
     area_min: float,
     area_max: float,
+    peso_area: float = PESO_AREA,
+    peso_compattezza: float = PESO_COMPATTEZZA,
 ) -> dict:
     """Ordina i cluster per suitability media MCDA (evita label flip al cambio seed)."""
+    somma_pesi = peso_area + peso_compattezza
+    p_area = peso_area / somma_pesi if somma_pesi > 0 else 0.5
+    p_comp = peso_compattezza / somma_pesi if somma_pesi > 0 else 0.5
+
     denom = area_max - area_min
     area_norm = (
         np.clip((area_series - area_min) / denom, 0.0, 1.0)
         if denom > 0
         else np.zeros(len(area_series))
     )
-    score_proxy = (0.6 * area_norm + 0.4 * comp_series) * 100.0
+    score_proxy = (p_area * area_norm + p_comp * comp_series) * 100.0
 
     medie = []
     for cid in sorted({int(x) for x in labels}):
@@ -86,6 +107,29 @@ def assegna_etichette_semantiche(
         else [f"Priorita Livello {i + 1}" for i in range(len(medie_ordinate))]
     )
     return {str(cid): nomi_base[idx] for idx, (cid, _) in enumerate(medie_ordinate)}
+
+
+def build_feature_baseline(
+    df: gpd.GeoDataFrame, feature_cols: list[str], n_bins: int = 10
+) -> dict:
+    """Costruisce bin (PSI) e campione (KS-test) di riferimento per drift monitoring."""
+    baseline = {}
+    for col in feature_cols:
+        values = df[col].dropna().to_numpy(dtype=float)
+        quantiles = np.linspace(0, 1, n_bins + 1)
+        edges = np.unique(np.quantile(values, quantiles))
+        if len(edges) < 2:
+            edges = np.array([values.min(), values.max() + 1e-6])
+        counts, _ = np.histogram(values, bins=edges)
+        props = counts / max(counts.sum(), 1)
+        baseline[col] = {
+            "bin_edges": [round(float(x), 6) for x in edges],
+            "bin_proportions": [round(float(x), 6) for x in props],
+            "sample": [round(float(x), 4) for x in values[: min(len(values), 500)]],
+            "mean": round(float(values.mean()), 4),
+            "std": round(float(values.std()), 4),
+        }
+    return baseline
 
 
 def main():
@@ -124,7 +168,7 @@ def main():
     scaler = StandardScaler()
     X_scaled = scaler.fit_transform(X)
 
-    kmeans = KMeans(n_clusters=N_CLUSTERS, random_state=42, n_init=10)
+    kmeans = KMeans(n_clusters=N_CLUSTERS, random_state=RANDOM_STATE, n_init=10)
     labels = kmeans.fit_predict(X_scaled)
     gdf_valido["cluster"] = labels
 
@@ -139,6 +183,8 @@ def main():
         gdf_valido["compattezza"].to_numpy(),
         area_min,
         area_max,
+        peso_area=PESO_AREA,
+        peso_compattezza=PESO_COMPATTEZZA,
     )
 
     print(
@@ -151,7 +197,7 @@ def main():
     gate_ok = sil_score >= MIN_SILHOUETTE and min_count >= MIN_CLUSTER_SIZE
     model_version = datetime.now(UTC).strftime("v%Y%m%dT%H%M%SZ")
 
-    # Tracking su MLflow (backend SQLite predefinito, evita FileStore legacy)
+    # Salva configurazione e baseline solo se il gate passa (prima di loggarli)
     mlflow_run_id = None
     try:
         import mlflow
@@ -164,8 +210,10 @@ def main():
             mlflow.log_params(
                 {
                     "n_clusters": N_CLUSTERS,
-                    "random_state": 42,
+                    "random_state": RANDOM_STATE,
                     "n_init": 10,
+                    "peso_area": PESO_AREA,
+                    "peso_compattezza": PESO_COMPATTEZZA,
                     "soglia_compattezza": SOGLIA_COMPATTEZZA,
                     "percentile_area_max": PERCENTILE_AREA_MAX,
                     "crs": f"EPSG:{TARGET_CRS_EPSG}",
@@ -189,8 +237,11 @@ def main():
                     f"Quality Gate fallito: silhouette={sil_score:.4f} (min {MIN_SILHOUETTE}), "
                     f"min_cluster_size={min_count} (min {MIN_CLUSTER_SIZE})."
                 )
-            model_info = mlflow.sklearn.log_model(kmeans, name="kmeans_model")
-            mlflow.set_tag("model_uri", model_info.model_uri)
+            kmeans_info = mlflow.sklearn.log_model(kmeans, artifact_path="kmeans_model")
+            scaler_info = mlflow.sklearn.log_model(scaler, artifact_path="scaler")
+            mlflow.set_tag("model_uri", kmeans_info.model_uri)
+            mlflow.set_tag("scaler_uri", scaler_info.model_uri)
+            mlflow.log_artifact("config.yaml")
     except ImportError:
         print("Avviso: MLflow non installato; salto il tracking esperimenti.")
         if not gate_ok:
@@ -210,6 +261,8 @@ def main():
         "DATASET_SHA256": dataset_sha256,
         "COMUNE_TARGET": os.path.basename(file_target),
         "CRS": f"EPSG:{TARGET_CRS_EPSG}",
+        "PESO_AREA": PESO_AREA,
+        "PESO_COMPATTEZZA": PESO_COMPATTEZZA,
         "AREA_MIN": round(area_min, 2),
         "AREA_MAX": round(area_max, 2),
         "AREA_MAX_ASSOLUTA": round(area_max_assoluta, 2),
@@ -234,6 +287,7 @@ def main():
                 "p75": round(float(gdf_valido["compattezza"].quantile(0.75)), 4),
             },
         },
+        "BASELINE": build_feature_baseline(gdf_valido, ["area_mq", "compattezza"]),
     }
     with open("config_modello.json", "w", encoding="utf-8") as f:
         json.dump(config, f, indent=2, ensure_ascii=False)

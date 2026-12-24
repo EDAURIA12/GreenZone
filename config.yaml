@@ -1,0 +1,27 @@
+﻿crs:
+  target_epsg: 3035
+
+paths:
+  default_dataset: "data/raw/dataset_comune_target.geojson"
+
+mcda:
+  peso_area: 0.6
+  peso_compattezza: 0.4
+
+soglie:
+  area_min: 100.0
+  area_max: 50000.0
+  soglia_compattezza: 0.05
+  geom_tolerance_rel: 0.05
+
+training:
+  min_silhouette: 0.40
+  n_clusters: 3
+  min_cluster_size: 5
+  percentile_area_max: 0.95
+  random_state: 42
+  drop_duplicate_geoms: false
+
+mlflow:
+  tracking_uri: "sqlite:///mlflow.db"
+  experiment_name: "greenzone_sdss"

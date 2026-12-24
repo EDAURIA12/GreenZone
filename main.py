@@ -17,8 +17,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from config_loader import load_config
+
 logger = logging.getLogger(__name__)
 os.makedirs("maps", exist_ok=True)
+
+CFG = load_config()
+TARGET_CRS_EPSG = int(CFG["crs"]["target_epsg"])
+PESO_AREA_DEFAULT = float(CFG["mcda"]["peso_area"])
+PESO_COMP_DEFAULT = float(CFG["mcda"]["peso_compattezza"])
 
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -49,10 +56,12 @@ SCALER_PATH = os.path.join("models", "scaler.pkl")
 
 DEFAULT_CONFIG = {
     "MODEL_VERSION": "unversioned",
-    "AREA_MIN": 1000.0,
-    "AREA_MAX": 10000.0,
-    "AREA_MAX_ASSOLUTA": 100000.0,
-    "SOGLIA_COMPATTEZZA": 0.05,
+    "AREA_MIN": float(CFG["soglie"]["area_min"]),
+    "AREA_MAX": float(CFG["soglie"]["area_max"]),
+    "AREA_MAX_ASSOLUTA": float(CFG["soglie"]["area_max"]) * 2.0,
+    "SOGLIA_COMPATTEZZA": float(CFG["soglie"]["soglia_compattezza"]),
+    "PESO_AREA": PESO_AREA_DEFAULT,
+    "PESO_COMPATTEZZA": PESO_COMP_DEFAULT,
     "CLUSTER_LABELS": {},
 }
 
@@ -154,7 +163,11 @@ def carica_config() -> dict:
                 merged.get("AREA_MAX_ASSOLUTA", merged["AREA_MAX"])
             )
             merged["SOGLIA_COMPATTEZZA"] = float(
-                merged.get("SOGLIA_COMPATTEZZA", 0.05)
+                merged.get("SOGLIA_COMPATTEZZA", CFG["soglie"]["soglia_compattezza"])
+            )
+            merged["PESO_AREA"] = float(merged.get("PESO_AREA", PESO_AREA_DEFAULT))
+            merged["PESO_COMPATTEZZA"] = float(
+                merged.get("PESO_COMPATTEZZA", PESO_COMP_DEFAULT)
             )
             _config_cache["data"] = merged
             _config_cache["mtime"] = mtime
@@ -212,7 +225,7 @@ def valuta_ood(area_mq: float, compattezza: float, cfg: dict) -> tuple[bool, lis
 
 
 def predici_cluster(area_mq: float, compattezza: float, cfg: dict) -> dict:
-    """Usa davvero K-Means e StandardScaler salvati per classificare il lotto."""
+    """Usa K-Means e StandardScaler salvati per classificare il lotto."""
     kmeans, scaler = carica_modelli()
     if kmeans is None or scaler is None:
         return {"cluster_id": None, "cluster_label": None, "distanza_centroide": None}
@@ -251,8 +264,8 @@ app = FastAPI(
 class LottoInput(BaseModel):
     area_mq: float = Field(..., ge=0)
     compattezza: float = Field(..., ge=0, le=1)
-    peso_area: float = Field(default=0.6, ge=0)
-    peso_compattezza: float = Field(default=0.4, ge=0)
+    peso_area: float = Field(default=PESO_AREA_DEFAULT, ge=0)
+    peso_compattezza: float = Field(default=PESO_COMP_DEFAULT, ge=0)
 
 
 @app.get("/health")
@@ -390,7 +403,10 @@ def genera_mappa_top10(comune: str = "Target"):
         )
         breakdown = gdf.apply(
             lambda row: calcola_score_e_breakdown(
-                row["area_norm"], row["compattezza"], 0.6, 0.4
+                row["area_norm"],
+                row["compattezza"],
+                cfg["PESO_AREA"],
+                cfg["PESO_COMPATTEZZA"],
             ),
             axis=1,
         )
@@ -409,8 +425,8 @@ def genera_mappa_top10(comune: str = "Target"):
         scartati_gdf = gdf.drop(top_10_gdf.index)
 
         top_10_proj = (
-            top_10_gdf.to_crs(epsg=3035)
-            if top_10_gdf.crs and top_10_gdf.crs.to_epsg() != 3035
+            top_10_gdf.to_crs(epsg=TARGET_CRS_EPSG)
+            if top_10_gdf.crs and top_10_gdf.crs.to_epsg() != TARGET_CRS_EPSG
             else top_10_gdf
         )
         centroidi_4326 = gpd.GeoSeries(
@@ -576,7 +592,7 @@ def valuta_lotto_db(id_lotto: int):
     )
     area_norm = normalizza_area(area, cfg["AREA_MIN"], cfg["AREA_MAX"])
     score, contr_area, contr_comp = calcola_score_e_breakdown(
-        area_norm, compattezza, 0.6, 0.4
+        area_norm, compattezza, cfg["PESO_AREA"], cfg["PESO_COMPATTEZZA"]
     )
     cluster_info = predici_cluster(area, compattezza, cfg)
     is_ood, ood_reasons = valuta_ood(area, compattezza, cfg)
@@ -586,8 +602,8 @@ def valuta_lotto_db(id_lotto: int):
         id_lotto=int(lotto["id_lotto"]),
         area_mq=area,
         compattezza=compattezza,
-        peso_area=0.6,
-        peso_compattezza=0.4,
+        peso_area=cfg["PESO_AREA"],
+        peso_compattezza=cfg["PESO_COMPATTEZZA"],
         score=score,
         cluster_id=cluster_info["cluster_id"],
         cluster_label=cluster_info["cluster_label"],

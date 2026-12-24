@@ -1,119 +1,155 @@
 import hashlib
+import logging
 import math
 
 import geopandas as gpd
-import pandas as pd
+import numpy as np
+import pandera.pandas as pa
+from pandera.typing import Series
 
-TARGET_CRS_EPSG = 3035
+from config_loader import load_config
 
+logger = logging.getLogger(__name__)
 
-def calcola_sha256_file(path: str) -> str:
-    """Calcola l'hash SHA-256 del dataset per garantire tracciabilita (data lineage)."""
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+CFG = load_config()
+ALLOWED_GEOM_TYPES = {"Polygon", "MultiPolygon"}
 
 
-def calcola_compattezza(area, perimetro) -> float:
-    """Indice di compattezza isoperimetrico: (4 * pi * A) / P^2 in [0, 1]."""
-    if pd.isna(area) or pd.isna(perimetro) or float(perimetro) <= 0 or float(area) < 0:
+class LottiSchema(pa.DataFrameModel):
+    area_mq: Series[float] = pa.Field(gt=0)
+    compattezza: Series[float] = pa.Field(ge=0, le=1)
+
+    class Config:
+        coerce = True
+
+
+def calcola_compattezza(area: float, perimetro: float) -> float:
+    """Calcola l'indice di compattezza isoperimetrico (4 * pi * area / perimetro^2), limitato a [0, 1]."""
+    if area <= 0 or perimetro <= 0:
         return 0.0
-    val = (4.0 * math.pi * float(area)) / (float(perimetro) ** 2)
-    return min(val, 1.0)
+    return min((4.0 * math.pi * area) / (perimetro**2), 1.0)
 
 
-def costruisci_schema_pandera(soglia_area_min: float = 0.0):
-    """Definisce lo schema di validazione geospaziale con Pandera (extra geopandas)."""
-    import pandera.geopandas as pg
-
-    return pg.GeoDataFrameSchema(
-        {
-            "geometry": pg.Column(
-                "geometry",
-                nullable=False,
-                checks=[
-                    pg.Check(
-                        lambda s: (~s.is_empty).all(),
-                        error="Presenza di geometrie vuote.",
-                    ),
-                    pg.Check(
-                        lambda s: s.is_valid.all(),
-                        error="Presenza di geometrie topologicamente invalide (esegui Fix Geometries).",
-                    ),
-                ],
-            ),
-            "area_mq": pg.Column(
-                float,
-                nullable=False,
-                checks=pg.Check.gt(soglia_area_min),
-            ),
-            "perim_m": pg.Column(
-                float,
-                nullable=False,
-                checks=pg.Check.gt(0.0),
-            ),
-            "compattezza": pg.Column(
-                float,
-                nullable=False,
-                checks=[
-                    pg.Check.gt(0.0),
-                    pg.Check.le(1.0),
-                ],
-            ),
-        },
-        strict=False,
-        coerce=False,
-    )
+def calcola_sha256_file(file_path: str) -> str:
+    """Calcola l'hash SHA-256 di un file per tracciabilita e riproducibilita."""
+    sha256 = hashlib.sha256()
+    with open(file_path, "rb") as f:
+        for chunk in iter(lambda: f.read(8192), b""):
+            sha256.update(chunk)
+    return sha256.hexdigest()
 
 
 def valida_geodataframe(
     gdf: gpd.GeoDataFrame,
-    target_epsg: int = TARGET_CRS_EPSG,
+    target_epsg: int | None = None,
     soglia_area_min: float = 0.0,
+    tol_rel: float | None = None,
+    drop_duplicates: bool | None = None,
 ) -> tuple[gpd.GeoDataFrame, dict]:
-    """Valida CRS, colonne attese, topologia e range numerici prima del training."""
-    if gdf.empty:
-        raise ValueError("Dataset vuoto: impossibile procedere con la validazione.")
+    """
+    Valida schema, CRS, tipologia geometrica, duplicati e coerenza area/perimetro.
+    Restituisce (gdf_validato, report_dati).
+    """
+    if target_epsg is None:
+        target_epsg = int(CFG["crs"]["target_epsg"])
+    if tol_rel is None:
+        tol_rel = float(CFG["soglie"]["geom_tolerance_rel"])
+    if drop_duplicates is None:
+        drop_duplicates = bool(CFG["training"]["drop_duplicate_geoms"])
 
-    if gdf.crs is None:
+    if gdf.empty:
+        raise ValueError("Il GeoDataFrame di input e vuoto.")
+
+    # 1. CRS
+    if gdf.crs is None or gdf.crs.to_epsg() != target_epsg:
         raise ValueError(
-            "Il file GeoJSON non dichiara un CRS. Esportalo in EPSG:3035 con RFC7946=NO."
+            f"CRS non valido: atteso EPSG:{target_epsg}, trovato {gdf.crs}"
         )
 
-    epsg = gdf.crs.to_epsg()
-    if epsg != target_epsg:
-        raise ValueError(f"CRS atteso EPSG:{target_epsg}, trovato EPSG:{epsg}.")
+    # 2. Geometrie nulle, vuote o non valide
+    if gdf.geometry.isna().any() or gdf.geometry.is_empty.any():
+        raise ValueError("Presenza di geometrie nulle o vuote.")
+    n_invalide = int((~gdf.geometry.is_valid).sum())
+    if n_invalide > 0:
+        raise ValueError(f"Trovate {n_invalide} geometrie topologicamente invalide.")
 
-    col_area = next((c for c in gdf.columns if c.lower() in ["area_mq", "area"]), None)
-    col_perim = next(
-        (c for c in gdf.columns if c.lower() in ["perim_m", "perimeter"]), None
-    )
-    if col_area is None or col_perim is None:
-        raise ValueError("Colonne area/perimetro mancanti nel GeoDataFrame.")
+    # 3. Tipo geometrico (solo Polygon / MultiPolygon)
+    geom_types = set(gdf.geometry.geom_type.unique())
+    invalid_types = geom_types - ALLOWED_GEOM_TYPES
+    if invalid_types:
+        raise ValueError(
+            f"Tipi geometrici non ammessi: {invalid_types}. "
+            f"Consentiti: {ALLOWED_GEOM_TYPES}"
+        )
 
-    gdf_norm = gdf.copy()
-    gdf_norm["area_mq"] = pd.to_numeric(gdf_norm[col_area], errors="coerce").astype(float)
-    gdf_norm["perim_m"] = pd.to_numeric(gdf_norm[col_perim], errors="coerce").astype(float)
-    gdf_norm["compattezza"] = gdf_norm.apply(
-        lambda row: calcola_compattezza(row["area_mq"], row["perim_m"]), axis=1
-    ).astype(float)
+    # 4. Geometrie duplicate (su WKB normalizzato)
+    wkb_norm = gdf.geometry.normalize().to_wkb()
+    dup_mask = wkb_norm.duplicated(keep="first")
+    n_dups = int(dup_mask.sum())
+    if n_dups > 0:
+        if drop_duplicates:
+            logger.warning("Rimosse %d geometrie duplicate dal dataset.", n_dups)
+            gdf = gdf.loc[~dup_mask].copy()
+        else:
+            raise ValueError(f"Trovate {n_dups} geometrie duplicate nel dataset.")
+    else:
+        gdf = gdf.copy()
 
-    duplicati_geom = int(gdf_norm.geometry.normalize().duplicated().sum())
-    invalidi_geom = int((~gdf_norm.geometry.is_valid).sum())
-    vuoti_geom = int(gdf_norm.geometry.is_empty.sum())
+    # 5. Calcola/verifica colonne area_mq e compattezza (EPSG:3035 e metrico)
+    calc_area = gdf.geometry.area
+    calc_perim = gdf.geometry.length
 
-    schema = costruisci_schema_pandera(soglia_area_min=soglia_area_min)
-    gdf_validato = schema.validate(gdf_norm, lazy=True)
+    if "area_mq" in gdf.columns:
+        area_rel_err = np.abs(gdf["area_mq"] - calc_area) / np.maximum(calc_area, 1e-9)
+        bad_area = int((area_rel_err > tol_rel).sum())
+        if bad_area > 0:
+            raise ValueError(
+                f"Incoerenza su 'area_mq' oltre tolleranza {tol_rel:.0%}: "
+                f"{bad_area} lotti."
+            )
+    elif "area" in gdf.columns:
+        area_rel_err = np.abs(gdf["area"] - calc_area) / np.maximum(calc_area, 1e-9)
+        bad_area = int((area_rel_err > tol_rel).sum())
+        if bad_area > 0:
+            raise ValueError(
+                f"Incoerenza su 'area' oltre tolleranza {tol_rel:.0%}: "
+                f"{bad_area} lotti."
+            )
+        gdf["area_mq"] = gdf["area"].astype(float)
+    else:
+        gdf["area_mq"] = calc_area.astype(float)
+
+    for perim_col in ("perimetro_m", "perimeter"):
+        if perim_col in gdf.columns:
+            perim_rel_err = np.abs(gdf[perim_col] - calc_perim) / np.maximum(
+                calc_perim, 1e-9
+            )
+            bad_perim = int((perim_rel_err > tol_rel).sum())
+            if bad_perim > 0:
+                raise ValueError(
+                    f"Incoerenza su '{perim_col}' oltre tolleranza {tol_rel:.0%}: "
+                    f"{bad_perim} lotti."
+                )
+            break
+
+    if "compattezza" not in gdf.columns:
+        gdf["compattezza"] = [
+            calcola_compattezza(float(a), float(p))
+            for a, p in zip(calc_area, calc_perim, strict=False)
+        ]
+
+    # 6. Filtro opzionale area minima
+    if soglia_area_min > 0:
+        gdf = gdf[gdf["area_mq"] >= soglia_area_min].copy()
+
+    # 7. Validazione tabellare Pandera
+    LottiSchema.validate(gdf[["area_mq", "compattezza"]])
 
     report = {
-        "n_righe": len(gdf_validato),
-        "crs": f"EPSG:{epsg}",
-        "geometrie_invalide": invalidi_geom,
-        "geometrie_vuote": vuoti_geom,
-        "geometrie_duplicate": duplicati_geom,
-        "area_min_osservata": round(float(gdf_validato["area_mq"].min()), 2),
-        "area_max_osservata": round(float(gdf_validato["area_mq"].max()), 2),
+        "n_lotti_validi": len(gdf),
+        "geometrie_invalide": n_invalide,
+        "geometrie_duplicate": n_dups,
+        "crs_epsg": target_epsg,
+        "tipi_geometrici": sorted(geom_types),
     }
-    return gdf_validato, report
+    return gdf, report

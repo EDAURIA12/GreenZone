@@ -19,10 +19,17 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Python 3.11
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: "pip"
@@ -34,10 +41,10 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Lint (Ruff)
-        run: ruff check data_validation.py train.py main.py migrate_to_postgis.py tests --ignore E402
+        run: ruff check config_loader.py data_validation.py train.py main.py migrate_to_postgis.py tests --ignore E402
 
       - name: Static security scan (Bandit)
-        run: bandit -r data_validation.py train.py main.py migrate_to_postgis.py -ll
+        run: bandit -r config_loader.py data_validation.py train.py main.py migrate_to_postgis.py -ll
 
       - name: Unit, behavioral and API tests (pytest)
         run: pytest -v
@@ -46,7 +53,7 @@ jobs:
         run: python train.py
 
       - name: Upload ML artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: greenzone-model-artifacts
           path: |
