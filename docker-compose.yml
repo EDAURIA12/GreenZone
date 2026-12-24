@@ -2,20 +2,45 @@ services:
   db:
     image: postgis/postgis:15-3.3
     container_name: greenzone-db
-    restart: always
-    ports:
-      - "5432:5432"
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: admin
-      POSTGRES_PASSWORD: segreta
-      POSTGRES_DB: greenzone
-    # Questo limite di memoria è ciò che ti salverà dai rallentamenti
-    deploy:
-      resources:
-        limits:
-          memory: 512M
+      POSTGRES_USER: ${POSTGRES_USER:-admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-segreta}
+      POSTGRES_DB: ${POSTGRES_DB:-greenzone}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - postgis_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-admin} -d $${POSTGRES_DB:-greenzone}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: greenzone-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: postgresql://${POSTGRES_USER:-admin}:${POSTGRES_PASSWORD:-segreta}@db:5432/${POSTGRES_DB:-greenzone}
+      TARGET_TABLE: ${TARGET_TABLE:-lotti_valutati}
+      LOG_TABLE: ${LOG_TABLE:-prediction_logs}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - ./config_modello.json:/app/config_modello.json:ro
+      - ./models:/app/models:ro
+      - ./maps:/app/maps
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
 volumes:
-  pgdata:
+  postgis_data:

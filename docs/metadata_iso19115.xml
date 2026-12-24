@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mdb:MD_Metadata
+  xmlns:mdb="http://standards.iso.org/iso/19115/-3/mdb/2.0"
+  xmlns:cit="http://standards.iso.org/iso/19115/-3/cit/2.0"
+  xmlns:gco="http://standards.iso.org/iso/19115/-3/gco/1.0"
+  xmlns:mri="http://standards.iso.org/iso/19115/-3/mri/1.0"
+  xmlns:mrs="http://standards.iso.org/iso/19115/-3/mrs/1.0"
+  xmlns:mcc="http://standards.iso.org/iso/19115/-3/mcc/1.0"
+  xmlns:gex="http://standards.iso.org/iso/19115/-3/gex/1.0"
+  xmlns:mdq="http://standards.iso.org/iso/19157/-2/mdq/1.0"
+  xmlns:mrl="http://standards.iso.org/iso/19115/-3/mrl/1.0">
+  <mdb:metadataIdentifier>
+    <mcc:MD_Identifier>
+      <mcc:code>
+        <gco:CharacterString>greenzone-salerno-lotti-valutati-2026</gco:CharacterString>
+      </mcc:code>
+    </mcc:MD_Identifier>
+  </mdb:metadataIdentifier>
+  <mdb:metadataScope>
+    <mdb:MD_MetadataScope>
+      <mdb:resourceScope>
+        <mcc:MD_ScopeCode codeListValue="dataset" codeList="http://standards.iso.org/iso/19115/resources/Codelist/cat/codelists.xml#MD_ScopeCode">dataset</mcc:MD_ScopeCode>
+      </mdb:resourceScope>
+    </mdb:MD_MetadataScope>
+  </mdb:metadataScope>
+  <mdb:contact>
+    <cit:CI_Responsibility>
+      <cit:role>
+        <cit:CI_RoleCode codeListValue="author" codeList="http://standards.iso.org/iso/19115/resources/Codelist/cat/codelists.xml#CI_RoleCode">author</cit:CI_RoleCode>
+      </cit:role>
+      <cit:party>
+        <cit:CI_Organisation>
+          <cit:name>
+            <gco:CharacterString>GreenZone Project - Universita degli Studi di Salerno</gco:CharacterString>
+          </cit:name>
+        </cit:CI_Organisation>
+      </cit:party>
+    </cit:CI_Responsibility>
+  </mdb:contact>
+  <mdb:dateInfo>
+    <cit:CI_Date>
+      <cit:date>
+        <gco:DateTime>2026-12-24T00:00:00Z</gco:DateTime>
+      </cit:date>
+      <cit:dateType>
+        <cit:CI_DateTypeCode codeListValue="revision" codeList="http://standards.iso.org/iso/19115/resources/Codelist/cat/codelists.xml#CI_DateTypeCode">revision</cit:CI_DateTypeCode>
+      </cit:dateType>
+    </cit:CI_Date>
+  </mdb:dateInfo>
+  <mdb:referenceSystemInfo>
+    <mrs:MD_ReferenceSystem>
+      <mrs:referenceSystemIdentifier>
+        <mcc:MD_Identifier>
+          <mcc:code>
+            <gco:CharacterString>EPSG:3035</gco:CharacterString>
+          </mcc:code>
+          <mcc:codeSpace>
+            <gco:CharacterString>EPSG</gco:CharacterString>
+          </mcc:codeSpace>
+        </mcc:MD_Identifier>
+      </mrs:referenceSystemIdentifier>
+    </mrs:MD_ReferenceSystem>
+  </mdb:referenceSystemInfo>
+  <mdb:identificationInfo>
+    <mri:MD_DataIdentification>
+      <mri:citation>
+        <cit:CI_Citation>
+          <cit:title>
+            <gco:CharacterString>GreenZone - Lotti urbani candidati alla riconversione verde (Comune di Salerno)</gco:CharacterString>
+          </cit:title>
+        </cit:CI_Citation>
+      </mri:citation>
+      <mri:abstract>
+        <gco:CharacterString>Dataset vettoriale poligonale derivato da Copernicus Urban Atlas 2021, OpenStreetMap (ferrovie e corsi d'acqua) e DTM TINITALY 10 m, riproiettato in EPSG:3035 (RFC7946=NO). Contiene 233 lotti candidati (area &gt;= 1000 mq, compattezza &gt; 0.05) con metriche geometriche per clustering K-Means e scoring MCDA.</gco:CharacterString>
+      </mri:abstract>
+      <mri:extent>
+        <gex:EX_Extent>
+          <gex:description>
+            <gco:CharacterString>Comune di Salerno, Regione Campania, Italia</gco:CharacterString>
+          </gex:description>
+          <gex:geographicElement>
+            <gex:EX_GeographicBoundingBox>
+              <gex:westBoundLongitude><gco:Decimal>14.70</gco:Decimal></gex:westBoundLongitude>
+              <gex:eastBoundLongitude><gco:Decimal>14.87</gco:Decimal></gex:eastBoundLongitude>
+              <gex:southBoundLatitude><gco:Decimal>40.61</gco:Decimal></gex:southBoundLatitude>
+              <gex:northBoundLatitude><gco:Decimal>40.72</gco:Decimal></gex:northBoundLatitude>
+            </gex:EX_GeographicBoundingBox>
+          </gex:geographicElement>
+        </gex:EX_Extent>
+      </mri:extent>
+    </mri:MD_DataIdentification>
+  </mdb:identificationInfo>
+  <mdb:dataQualityInfo>
+    <mdq:DQ_DataQuality>
+      <mdq:report>
+        <mdq:DQ_TopologicalConsistency>
+          <mdq:result>
+            <mdq:DQ_QuantitativeResult>
+              <mdq:value>
+                <gco:Record>0 geometrie invalide, 0 vuote, 0 duplicate su 233 lotti (validazione Pandera + ST_IsValid).</gco:Record>
+              </mdq:value>
+            </mdq:DQ_QuantitativeResult>
+          </mdq:result>
+        </mdq:DQ_TopologicalConsistency>
+      </mdq:report>
+    </mdq:DQ_DataQuality>
+  </mdb:dataQualityInfo>
+  <mdb:resourceLineage>
+    <mrl:LI_Lineage>
+      <mrl:statement>
+        <gco:CharacterString>Estrazione aree industriali Urban Atlas 2021; riproiezione in EPSG:3035 (trasformazione INVERSE(EPSG):1149, EPSG:19986, accuratezza 1 m per railway WGS84); esclusione buffer ferroviario (30 m), buffer corsi d'acqua e pendenze elevate da DTM 10 m; multipart-to-singleparts; filtro area &gt;= 1000 mq; validazione Pandera e hash SHA-256 (prefisso e700a0114f21).</gco:CharacterString>
+      </mrl:statement>
+    </mrl:LI_Lineage>
+  </mdb:resourceLineage>
+</mdb:MD_Metadata>

@@ -17,3 +17,38 @@ __pycache__/
 # File di Sistema Operativo
 .DS_Store
 Thumbs.db
+
+# Script temporanei / credenziali
+test.py
+scarica_urban_atlas.py
+.env
+
+# Layer GIS grezzi e intermedi (traccia solo data/raw/dataset_comune_target.geojson)
+data/interim/
+salerno_2021/
+*.gpkg
+*.tif
+*.tiff
+*.fgb
+*.shp
+*.dbf
+*.shx
+*.prj
+*.cpg
+*.zip
+
+# MLflow (database locale e artefatti)
+mlflow.db
+mlflow.db-*
+mlruns/
+mlartifacts/
+
+# Output e cache locali
+maps/
+.pytest_cache/
+.ruff_cache/
+
+# Sottocartelle GIS e metadati GDAL/QGIS locali
+data/raw/*/
+*.aux.xml
+get-docker.sh

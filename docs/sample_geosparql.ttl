@@ -1,0 +1,40 @@
+@prefix geo:  <http://www.opengis.net/ont/geosparql#> .
+@prefix geof: <http://www.opengis.net/def/function/geosparql/> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix gz:   <https://example.org/greenzone/ontology#> .
+@prefix res:  <https://example.org/greenzone/resource/> .
+
+# Esempio dimostrativo di modellazione Linked Open Data per Lotto ID 0 (Salerno).
+# Sostituire le coordinate segnaposto WKT con ST_AsText(geometry) estratto da PostGIS.
+res:lotto_0 a geo:Feature , gz:LottoUrbano ;
+    gz:idLotto "0"^^xsd:integer ;
+    gz:areaMq "4416.39"^^xsd:decimal ;
+    gz:perimetroM "282.07"^^xsd:decimal ;
+    gz:compattezza "0.698"^^xsd:decimal ;
+    gz:suitabilityScore "30.27"^^xsd:decimal ;
+    gz:clusterLabel "Priorita Media"^^xsd:string ;
+    gz:modelVersion "19ed35b4"^^xsd:string ;
+    geo:hasGeometry res:geom_lotto_0 .
+
+res:geom_lotto_0 a geo:Geometry ;
+    geo:asWKT "<http://www.opengis.net/def/crs/EPSG/0/3035> POLYGON((4720000 1970000, 4720066 1970000, 4720066 1970067, 4720000 1970067, 4720000 1970000))"^^geo:wktLiteral .
+
+# Query GeoSPARQL 1 — Elenca lotti con score >= 30 e relativa geometria WKT:
+# PREFIX geo: <http://www.opengis.net/ont/geosparql#>
+# PREFIX gz:  <https://example.org/greenzone/ontology#>
+# SELECT ?lotto ?score ?cluster ?wkt WHERE {
+#   ?lotto a gz:LottoUrbano ;
+#          gz:suitabilityScore ?score ;
+#          gz:clusterLabel ?cluster ;
+#          geo:hasGeometry/geo:asWKT ?wkt .
+#   FILTER (?score >= 30.0)
+# } ORDER BY DESC(?score)
+
+# Query GeoSPARQL 2 — Trova lotti entro 500 m da un punto di riferimento in EPSG:3035:
+# PREFIX geo:  <http://www.opengis.net/ont/geosparql#>
+# PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
+# PREFIX uom:  <http://www.opengis.net/def/uom/OGC/1.0/>
+# SELECT ?lotto ?wkt WHERE {
+#   ?lotto geo:hasGeometry/geo:asWKT ?wkt .
+#   FILTER (geof:distance(?wkt, "<http://www.opengis.net/def/crs/EPSG/0/3035> POINT(4720050 1970050)"^^geo:wktLiteral, uom:metre) <= 500)
+# }
