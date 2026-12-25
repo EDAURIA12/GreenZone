@@ -36,13 +36,10 @@ def _valida_identificatore_sql(nome: str, var_name: str) -> str:
     return nome
 
 
-DB_URL = os.getenv(
-    "DB_URL",
-    "postgresql://admin:segreta@localhost:5432/greenzone",
-)
+DB_URL = os.getenv("DB_URL", "").strip()
 if DB_URL.startswith("postgresql://"):
     DB_URL = DB_URL.replace("postgresql://", "postgresql+psycopg://", 1)
-engine = create_engine(DB_URL, pool_pre_ping=True)
+engine = create_engine(DB_URL, pool_pre_ping=True) if DB_URL else None
 
 TARGET_TABLE = _valida_identificatore_sql(
     os.getenv("TARGET_TABLE", "lotti_valutati"), "TARGET_TABLE"
@@ -71,8 +68,12 @@ _model_cache = {"mtime": None, "kmeans": None, "scaler": None}
 
 def init_prediction_logs() -> bool:
     """Crea la tabella prediction_logs in PostGIS (senza PII ne indirizzi IP)."""
+    if engine is None:
+        logger.info("DB_URL non configurato; salto inizializzazione %s.", LOG_TABLE)
+        return False
+
     ddl_sql = (
-        f"CREATE TABLE IF NOT EXISTS {LOG_TABLE} ("  # nosec B608
+        f"CREATE TABLE IF NOT EXISTS {LOG_TABLE} ("
         " id BIGSERIAL PRIMARY KEY,"
         " created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),"
         " endpoint TEXT NOT NULL,"
@@ -114,6 +115,9 @@ def registra_predizione(
     id_lotto=None,
 ) -> None:
     """Log best-effort delle inferenze per monitoring/drift (non blocca l'API)."""
+    if engine is None:
+        return
+
     insert_str = (
         f"INSERT INTO {LOG_TABLE} ("  # nosec B608
         " endpoint, id_lotto, area_mq, compattezza, peso_area, peso_compattezza,"
@@ -273,12 +277,13 @@ def health_check():
     cfg = carica_config()
     kmeans, _ = carica_modelli()
     db_ok = False
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-            db_ok = True
-    except SQLAlchemyError as e:
-        logger.warning("Database non raggiungibile durante /health: %s", e)
+    if engine is not None:
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+                db_ok = True
+        except SQLAlchemyError as e:
+            logger.warning("Database non raggiungibile durante /health: %s", e)
 
     model_ok = kmeans is not None
     healthy = db_ok and model_ok
@@ -294,6 +299,12 @@ def health_check():
 @app.get("/qualita_dati")
 def qualita_dati():
     """Interroga PostGIS con funzioni SQL spaziali per controllo qualita e metadati."""
+    if engine is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Servizio PostGIS non configurato (DB_URL mancante).",
+        )
+
     query_str = (
         f"SELECT COUNT(*) AS n_lotti, "  # nosec B608
         "SUM(CASE WHEN ST_IsValid(geometry) THEN 0 ELSE 1 END) AS geometrie_invalide, "
@@ -373,6 +384,12 @@ def valuta_lotto_simulazione(lotto: LottoInput):
 @app.get("/genera_mappa_top10")
 def genera_mappa_top10(comune: str = "Target"):
     """Genera la mappa Top 10 sul dataset attivo in PostGIS (comune etichetta titolo/file)."""
+    if engine is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Servizio PostGIS non configurato (DB_URL mancante).",
+        )
+
     try:
         cfg = carica_config()
         query = (
@@ -562,6 +579,12 @@ def download_mappa(comune: str = "target"):
 
 @app.get("/valuta_lotto/{id_lotto}")
 def valuta_lotto_db(id_lotto: int):
+    if engine is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Servizio PostGIS non configurato (DB_URL mancante).",
+        )
+
     cfg = carica_config()
     query_str = (
         f"SELECT id_lotto, "  # nosec B608

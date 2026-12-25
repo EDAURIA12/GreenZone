@@ -11,11 +11,10 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 
 RUN useradd --create-home --shell /bin/bash appuser
 
-COPY config.yaml config_loader.py main.py data_validation.py config_modello.json ./
+COPY config.yaml config_loader.py main.py config_modello.json ./
 COPY models/ ./models/
 
-
-RUN mkdir -p /app/maps && chown -R appuser:appuser /app
+RUN mkdir -p /app/maps && chown appuser:appuser /app/maps
 USER appuser
 
 EXPOSE 8000

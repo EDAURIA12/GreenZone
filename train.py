@@ -21,8 +21,6 @@ DEFAULT_DATASET_PATH = CFG["paths"]["default_dataset"]
 PESO_AREA = float(CFG["mcda"]["peso_area"])
 PESO_COMPATTEZZA = float(CFG["mcda"]["peso_compattezza"])
 
-AREA_MIN_CFG = float(CFG["soglie"]["area_min"])
-AREA_MAX_CFG = float(CFG["soglie"]["area_max"])
 SOGLIA_COMPATTEZZA = float(CFG["soglie"]["soglia_compattezza"])
 
 MIN_SILHOUETTE = float(os.getenv("MIN_SILHOUETTE", CFG["training"]["min_silhouette"]))
@@ -237,8 +235,8 @@ def main():
                     f"Quality Gate fallito: silhouette={sil_score:.4f} (min {MIN_SILHOUETTE}), "
                     f"min_cluster_size={min_count} (min {MIN_CLUSTER_SIZE})."
                 )
-            kmeans_info = mlflow.sklearn.log_model(kmeans, artifact_path="kmeans_model")
-            scaler_info = mlflow.sklearn.log_model(scaler, artifact_path="scaler")
+            kmeans_info = mlflow.sklearn.log_model(kmeans, name="kmeans_model")
+            scaler_info = mlflow.sklearn.log_model(scaler, name="scaler")
             mlflow.set_tag("model_uri", kmeans_info.model_uri)
             mlflow.set_tag("scaler_uri", scaler_info.model_uri)
             mlflow.log_artifact("config.yaml")
