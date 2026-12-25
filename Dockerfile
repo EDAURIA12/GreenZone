@@ -7,7 +7,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install --upgrade pip && pip install -r requirements.txt
+RUN pip install --upgrade pip "setuptools>=83.0.0" && \
+    pip install -r requirements.txt && \
+    pip uninstall -y setuptools wheel pip && \
+    rm -rf /usr/local/lib/python3.11/ensurepip
 
 RUN useradd --create-home --shell /bin/bash appuser
 
