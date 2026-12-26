@@ -11,8 +11,8 @@ from sklearn.cluster import KMeans
 from sklearn.metrics import davies_bouldin_score, silhouette_score
 from sklearn.preprocessing import StandardScaler
 
-from config_loader import load_config
-from data_validation import calcola_sha256_file, valida_geodataframe
+from src.core.config_loader import load_config
+from src.pipeline.data_validation import calcola_sha256_file, valida_geodataframe
 
 CFG = load_config()
 TARGET_CRS_EPSG = int(CFG["crs"]["target_epsg"])
@@ -239,7 +239,7 @@ def main():
             scaler_info = mlflow.sklearn.log_model(scaler, name="scaler")
             mlflow.set_tag("model_uri", kmeans_info.model_uri)
             mlflow.set_tag("scaler_uri", scaler_info.model_uri)
-            mlflow.log_artifact("config.yaml")
+            mlflow.log_artifact("config/config.yaml")
     except ImportError:
         print("Avviso: MLflow non installato; salto il tracking esperimenti.")
         if not gate_ok:

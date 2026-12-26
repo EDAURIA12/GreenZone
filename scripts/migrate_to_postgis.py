@@ -1,11 +1,13 @@
 import glob
 import os
 import re
+import sys
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import geopandas as gpd
+from src.pipeline.data_validation import valida_geodataframe
 from sqlalchemy import create_engine, text
-
-from data_validation import valida_geodataframe
 
 TARGET_CRS_EPSG = 3035
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")

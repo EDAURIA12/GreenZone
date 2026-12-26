@@ -44,13 +44,13 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Lint (Ruff)
-        run: ruff check config_loader.py data_validation.py train.py main.py migrate_to_postgis.py tests
+        run: ruff check src scripts tests
 
       - name: Static security scan (Bandit)
-        run: bandit -r config_loader.py data_validation.py train.py main.py migrate_to_postgis.py -ll
+        run: bandit -r src scripts tests
 
       - name: Data validation (Pandera), training and MLflow Quality Gate
-        run: python train.py
+        run: python -m src.pipeline.train
 
       - name: Unit, behavioral and API tests (pytest)
         run: pytest -v --ignore=tests/test_integration_postgis.py
@@ -60,8 +60,8 @@ jobs:
         with:
           name: greenzone-model-artifacts
           path: |
-            config_modello.json
-            scatter_plot_esda.png
+            config/config_modello.json
+            assets/scatter_plot_esda.png
             models/
             mlflow.db
 
@@ -130,11 +130,11 @@ jobs:
           path: .
 
       - name: Run PostGIS migration
-        run: python migrate_to_postgis.py
+        run: python -m scripts.migrate_to_postgis
 
       - name: Start API server
         run: |
-          uvicorn main:app --host 127.0.0.1 --port 8000 > /tmp/uvicorn.log 2>&1 &
+          uvicorn src.api.main:app --host 127.0.0.1 --port 8000 > /tmp/uvicorn.log 2>&1 &
           echo $! > /tmp/uvicorn.pid
           for i in $(seq 1 20); do
             if curl -sf http://127.0.0.1:8000/health > /dev/null; then

@@ -1,12 +1,23 @@
-from qgis.PyQt.QtWidgets import QDialog, QVBoxLayout, QLabel, QDoubleSpinBox, QPushButton, QTextEdit, QLineEdit
-from qgis.utils import iface
-import requests
 import math
 import webbrowser
-import os
+
+import requests
+from qgis.PyQt.QtWidgets import (
+    QDialog,
+    QDoubleSpinBox,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QTextEdit,
+    QVBoxLayout,
+)
+from qgis.utils import iface
+
 
 class GreenZoneDialog(QDialog):
-    def __init__(self, parent=iface.mainWindow()):
+    def __init__(self, parent=None):
+        if parent is None:
+            parent = iface.mainWindow()
         super().__init__(parent)
         self.setWindowTitle("🌱 GreenZone AI - DSS Interattivo")
         self.resize(350, 500)
@@ -100,18 +111,20 @@ class GreenZoneDialog(QDialog):
                         "peso_compattezza": self.spin_comp.value()
                     }
                     
-                    risposta = requests.post("http://127.0.0.1:8000/valuta_lotto_simulazione", json=payload)
+                    risposta = requests.post(
+                        "http://127.0.0.1:8000/valuta_lotto_simulazione",
+                        json=payload,
+                        timeout=15,
+                    )
                     risposta.raise_for_status() 
                     
                     score = risposta.json().get("suitability_score_calcolato", 0)
                     self.txt_log.append(f"✅ Lotto ID {fid}: Score ⭐ {score}/100")
             
-            except requests.exceptions.RequestException:
-                self.txt_log.append("🚨 Errore: Il server FastAPI è spento!")
-                break 
-            except Exception as e:
-                self.txt_log.append(f"🚨 Errore: {str(e)}")
+            except (KeyError, TypeError, ValueError, RuntimeError) as e:
+                self.txt_log.append(f"🚨 Errore: {e!s}")
                 break
+            
 
         self.txt_log.append("----------------------------")
 
@@ -124,7 +137,7 @@ class GreenZoneDialog(QDialog):
         
         try:
             url_chiamata = f"http://127.0.0.1:8000/genera_mappa_top10?comune={comune_input}"
-            risposta = requests.get(url_chiamata)
+            risposta = requests.get(url_chiamata, timeout=30)
             
             if risposta.status_code == 200:
                 comune_formattato = comune_input.lower().replace(" ", "_")

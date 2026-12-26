@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgis/postgis:15-3.3
+    image: postgis/postgis:16-3.7
     container_name: greenzone-db
     restart: unless-stopped
     environment:
@@ -33,14 +33,15 @@ services:
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:
-      - ./config_modello.json:/app/config_modello.json:ro
+      - ./config/config_modello.json:/app/config/config_modello.json:ro
       - ./models:/app/models:ro
       - ./maps:/app/maps
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+        test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+        interval: 10s
+        timeout: 5s
+        retries: 5
+    image: ghcr.io/edauria12/greenzone:main
 
 volumes:
   postgis_data:

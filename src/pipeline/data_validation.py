@@ -7,7 +7,7 @@ import numpy as np
 import pandera.pandas as pa
 from pandera.typing import Series
 
-from config_loader import load_config
+from src.core.config_loader import load_config
 
 logger = logging.getLogger(__name__)
 

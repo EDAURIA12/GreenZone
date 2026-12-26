@@ -41,7 +41,7 @@ def main() -> int:
         db_url = db_url.replace("postgresql://", "postgresql+psycopg://", 1)
 
     log_table = os.getenv("LOG_TABLE", "prediction_logs")
-    config_path = os.getenv("MODEL_CONFIG_PATH", "config_modello.json")
+    config_path = os.getenv("MODEL_CONFIG_PATH", "config/config_modello.json")
     window_days = int(os.getenv("DRIFT_WINDOW_DAYS", "30"))
 
     with open(config_path, "r", encoding="utf-8") as f:

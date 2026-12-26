@@ -1,0 +1,39 @@
+{
+  "MODEL_VERSION": "19ed35b4",
+  "MLFLOW_RUN_ID": "19ed35b4b7364feb990464fa677a5c63",
+  "DATASET_SHA256": "e700a0114f21922d89a873388e74c1461a47d31195190b485e547aaf5bf8f8b8",
+  "COMUNE_TARGET": "dataset_comune_target.geojson",
+  "CRS": "EPSG:3035",
+  "AREA_MIN": 1000.36,
+  "AREA_MAX": 87644.18,
+  "AREA_MAX_ASSOLUTA": 215512.26,
+  "PERCENTILE_AREA_MAX": 0.95,
+  "SOGLIA_COMPATTEZZA": 0.05,
+  "NUM_LOTTI_VALIDI": 233,
+  "NUM_LOTTI_SCARTATI": 0,
+  "SILHOUETTE_SCORE": 0.5565,
+  "DAVIES_BOULDIN_SCORE": 0.6171,
+  "CLUSTER_LABELS": {
+    "2": "Priorita Bassa",
+    "1": "Priorita Media",
+    "0": "Priorita Alta"
+  },
+  "CLUSTER_COUNTS": {
+    "0": 17,
+    "1": 130,
+    "2": 86
+  },
+  "BASELINE_QUANTILES": {
+    "area_mq": {
+      "p25": 4021.56,
+      "p50": 8366.43,
+      "p75": 20290.46,
+      "p95": 87644.18
+    },
+    "compattezza": {
+      "p25": 0.3595,
+      "p50": 0.5561,
+      "p75": 0.6877
+    }
+  }
+}

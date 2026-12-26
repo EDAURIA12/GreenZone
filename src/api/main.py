@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from config_loader import load_config
+from src.core.config_loader import load_config
 
 logger = logging.getLogger(__name__)
 os.makedirs("maps", exist_ok=True)
@@ -47,7 +47,7 @@ TARGET_TABLE = _valida_identificatore_sql(
 LOG_TABLE = _valida_identificatore_sql(
     os.getenv("LOG_TABLE", "prediction_logs"), "LOG_TABLE"
 )
-CONFIG_FILE = "config_modello.json"
+CONFIG_FILE = os.path.join("config", "config_modello.json")
 MODEL_PATH = os.path.join("models", "kmeans_model.pkl")
 SCALER_PATH = os.path.join("models", "scaler.pkl")
 
