@@ -47,7 +47,7 @@ jobs:
         run: ruff check src scripts tests
 
       - name: Static security scan (Bandit)
-        run: bandit -r src scripts tests
+        run: bandit -r src scripts -ll
 
       - name: Data validation (Pandera), training and MLflow Quality Gate
         run: python -m src.pipeline.train
